@@ -36,37 +36,26 @@ mod cors;
 mod db;
 mod identity;
 
-/// Fetch the identity signing key from the Secrets Store binding.
+/// Fetch the identity signing key, a Worker secret (`wrangler secret put`).
 ///
-/// This is a `[[secrets_store_secrets]]` binding, not a `wrangler secret put`
-/// value, so it is declared in `wrangler.toml` alongside R2/D1/KV — a fresh
-/// clone can see that it exists — while the key itself stays encrypted in the
-/// store rather than in git. The cost is that reading it is a `.get().await`
-/// instead of a synchronous env lookup, which is why every caller is async.
+/// `wrangler.toml` lists it under `[secrets] required`, so a fresh clone can
+/// see the dependency exists and `wrangler deploy` refuses to ship a Worker
+/// that lacks it, while the value itself never enters git.
 ///
-/// A binding that is missing or empty is a deploy mistake, not a client error,
+/// A secret that is missing or empty is a deploy mistake, not a client error,
 /// so it stays an `Err` (500) carrying the fix: every clip route fails
 /// identically without it, and a 401 here would send the frontend into a
 /// pointless re-issue loop.
-async fn identity_secret(ctx: &worker::RouteContext<()>) -> Result<String> {
-    let missing = || {
-        worker::Error::RustError(
-            "IDENTITY_SECRET secret-store binding is unavailable — check \
-             [[secrets_store_secrets]] in wrangler.toml and that the secret exists in the store"
-                .into(),
-        )
-    };
+fn identity_secret(ctx: &worker::RouteContext<()>) -> Result<String> {
     let value = ctx
-        .env
-        .secret_store("IDENTITY_SECRET")
-        .map_err(|_| missing())?
-        .get()
-        .await
-        .map_err(|_| missing())?
-        .ok_or_else(missing)?;
+        .secret("IDENTITY_SECRET")
+        .map(|s| s.to_string())
+        .unwrap_or_default();
 
     if value.is_empty() {
-        return Err(missing());
+        return Err(worker::Error::RustError(
+            "IDENTITY_SECRET is not set — run `npx wrangler secret put IDENTITY_SECRET`".into(),
+        ));
     }
     Ok(value)
 }
@@ -75,11 +64,11 @@ async fn identity_secret(ctx: &worker::RouteContext<()>) -> Result<String> {
 ///
 /// `Ok(None)` means "no cookie, or a cookie that does not verify" — a normal
 /// 401, not an error.
-async fn current_identity(
+fn current_identity(
     req: &Request,
     ctx: &worker::RouteContext<()>,
 ) -> Result<Option<identity::IdentityPayload>> {
-    let secret = identity_secret(ctx).await?;
+    let secret = identity_secret(ctx)?;
     let cookie_header = req.headers().get("Cookie")?.unwrap_or_default();
     Ok(identity::extract_identity_cookie(&cookie_header)
         .and_then(|token| identity::verify_identity(token, secret.as_bytes())))
@@ -562,7 +551,7 @@ pub async fn main(req: Request, env: Env, _ctx: worker::Context) -> Result<Respo
             // who already has one strands every clip they own: ownership is
             // `clips.identity == cookie id`, so a new id means they can no
             // longer delete their own clips and their likes double-count.
-            let existing = current_identity(&req, &ctx).await?;
+            let existing = current_identity(&req, &ctx)?;
 
             let body: serde_json::Value = req.json().await?;
             // An *absent* nickname keeps whatever the caller already has; only an
@@ -583,7 +572,7 @@ pub async fn main(req: Request, env: Env, _ctx: worker::Context) -> Result<Respo
                 }
             };
 
-            let secret = identity_secret(&ctx).await?;
+            let secret = identity_secret(&ctx)?;
             let token = identity::sign_identity(&id, &nickname, secret.as_bytes())
                 .ok_or_else(|| worker::Error::RustError("failed to sign identity token".into()))?;
 
@@ -614,7 +603,7 @@ pub async fn main(req: Request, env: Env, _ctx: worker::Context) -> Result<Respo
         })
         // GET /api/identity/me — return the current identity (or null)
         .get_async("/api/identity/me", |req, ctx| async move {
-            let me = current_identity(&req, &ctx).await?;
+            let me = current_identity(&req, &ctx)?;
 
             Ok(Response::from_json(&serde_json::json!({
                 "identity": me.map(|p| serde_json::json!({
@@ -640,7 +629,7 @@ pub async fn main(req: Request, env: Env, _ctx: worker::Context) -> Result<Respo
 
             // Anonymous callers get `liked: 0` for every row rather than a 401 —
             // the list itself is public.
-            let viewer = current_identity(&req, &ctx).await?.map(|p| p.id).unwrap_or_default();
+            let viewer = current_identity(&req, &ctx)?.map(|p| p.id).unwrap_or_default();
             let clips = db::list_clips(&ctx, file_path, &viewer, sort, loose_only, offset, limit).await?;
 
             Ok(Response::from_json(&serde_json::json!({
@@ -652,7 +641,7 @@ pub async fn main(req: Request, env: Env, _ctx: worker::Context) -> Result<Respo
         })
         // POST /api/clips — create a clip (requires identity cookie)
         .post_async("/api/clips", |mut req, ctx| async move {
-            let who = match current_identity(&req, &ctx).await? {
+            let who = match current_identity(&req, &ctx)? {
                 Some(w) => w,
                 None => return identity_required(),
             };
@@ -709,7 +698,7 @@ pub async fn main(req: Request, env: Env, _ctx: worker::Context) -> Result<Respo
             let offset: u32 = qs.get("offset").and_then(|v| v.parse().ok()).unwrap_or(0);
             let limit: u32 = qs.get("limit").and_then(|v| v.parse().ok()).unwrap_or(30).min(50);
 
-            let viewer = current_identity(&req, &ctx).await?.map(|p| p.id).unwrap_or_default();
+            let viewer = current_identity(&req, &ctx)?.map(|p| p.id).unwrap_or_default();
             let sets = db::list_clip_sets(&ctx, file_path, sort, offset, limit).await?;
 
             let mut out = Vec::with_capacity(sets.len());
@@ -727,7 +716,7 @@ pub async fn main(req: Request, env: Env, _ctx: worker::Context) -> Result<Respo
         })
         // POST /api/clip-sets — publish a whole archive set in one call
         .post_async("/api/clip-sets", |mut req, ctx| async move {
-            let who = match current_identity(&req, &ctx).await? {
+            let who = match current_identity(&req, &ctx)? {
                 Some(w) => w,
                 None => return identity_required(),
             };
@@ -804,7 +793,7 @@ pub async fn main(req: Request, env: Env, _ctx: worker::Context) -> Result<Respo
         })
         // DELETE /api/clip-sets/{id} — withdraw your own set (and its clips)
         .delete_async("/api/clip-sets/:id", |req, ctx| async move {
-            let who = match current_identity(&req, &ctx).await? {
+            let who = match current_identity(&req, &ctx)? {
                 Some(w) => w,
                 None => return identity_required(),
             };
@@ -825,7 +814,7 @@ pub async fn main(req: Request, env: Env, _ctx: worker::Context) -> Result<Respo
         })
         // DELETE /api/clips/{id} — delete own clip (identity must match)
         .delete_async("/api/clips/:id", |req, ctx| async move {
-            let who = match current_identity(&req, &ctx).await? {
+            let who = match current_identity(&req, &ctx)? {
                 Some(w) => w,
                 None => return identity_required(),
             };
@@ -848,7 +837,7 @@ pub async fn main(req: Request, env: Env, _ctx: worker::Context) -> Result<Respo
         })
         // PATCH /api/clips/{id} — toggle your own clip between public and private
         .patch_async("/api/clips/:id", |mut req, ctx| async move {
-            let who = match current_identity(&req, &ctx).await? {
+            let who = match current_identity(&req, &ctx)? {
                 Some(w) => w,
                 None => return identity_required(),
             };
@@ -881,7 +870,7 @@ pub async fn main(req: Request, env: Env, _ctx: worker::Context) -> Result<Respo
         })
         // POST /api/clips/{id}/like — like a clip (identity required, no nickname needed)
         .post_async("/api/clips/:id/like", |req, ctx| async move {
-            let who = match current_identity(&req, &ctx).await? {
+            let who = match current_identity(&req, &ctx)? {
                 Some(w) => w,
                 None => return identity_required(),
             };
@@ -904,7 +893,7 @@ pub async fn main(req: Request, env: Env, _ctx: worker::Context) -> Result<Respo
         })
         // DELETE /api/clips/{id}/like — unlike a clip
         .delete_async("/api/clips/:id/like", |req, ctx| async move {
-            let who = match current_identity(&req, &ctx).await? {
+            let who = match current_identity(&req, &ctx)? {
                 Some(w) => w,
                 None => return identity_required(),
             };
@@ -921,7 +910,7 @@ pub async fn main(req: Request, env: Env, _ctx: worker::Context) -> Result<Respo
         })
         // POST /api/clips/{id}/report — report a public clip
         .post_async("/api/clips/:id/report", |mut req, ctx| async move {
-            let who = match current_identity(&req, &ctx).await? {
+            let who = match current_identity(&req, &ctx)? {
                 Some(w) => w,
                 None => return identity_required(),
             };

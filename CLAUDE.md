@@ -307,19 +307,24 @@ Deleting a set deletes its clips. The set is what was published, so it is what
 gets withdrawn; leaving members behind as loose public clips would mean the
 author's "delete" did not remove what they pointed at.
 
-### `IDENTITY_SECRET` is a Secrets Store binding, not `ctx.secret()`
+### `IDENTITY_SECRET` is a Worker secret, declared in `[secrets]`
 
-It is declared as `[[secrets_store_secrets]]` in `wrangler.toml`, so it is read
-with `ctx.env.secret_store("IDENTITY_SECRET")?.get().await` — an **async** call.
-That is why `identity_secret()` and `current_identity()` are async and every
-identity-gated handler awaits them. `ctx.secret()` will not find it: that method
-reads plain env secrets (`wrangler secret put`), which is a different mechanism.
+It is set with `wrangler secret put IDENTITY_SECRET` and read synchronously with
+`ctx.secret("IDENTITY_SECRET")`, which is why `identity_secret()` and
+`current_identity()` are plain functions. It replaced a Secrets Store binding
+(`[[secrets_store_secrets]]`, read with an async `secret_store(...).get()`): that
+store is account-wide, and this key belongs to one Worker. The two mechanisms
+are not interchangeable — `ctx.secret()` does not see a store binding, and a
+leftover `[[secrets_store_secrets]]` block with the same binding name collides
+with the secret at deploy.
 
-The binding form was chosen on purpose over both alternatives. `wrangler secret
-put` works but leaves nothing in `wrangler.toml`, so a fresh clone cannot see the
-dependency exists until every clip route 500s. `[vars]` would put an HMAC signing
-key in git, where anyone who can read the repo can forge an identity cookie —
-impersonate a clip author, delete their clips, and stuff like counts.
+`wrangler.toml` lists it under `[secrets] required`. That keeps the one property
+the store binding was chosen for — a fresh clone can see the dependency exists —
+and adds a better one: `wrangler deploy` refuses to ship a Worker missing it,
+instead of letting every clip route 500 at runtime. `[vars]` stays wrong for
+it: an HMAC signing key in git lets anyone who can read the repo forge an
+identity cookie — impersonate a clip author, delete their clips, and stuff like
+counts.
 
 Rotating the key silently orphans data: clips survive in D1 but no cookie can
 prove ownership of them any more, so authors lose the ability to delete their own
