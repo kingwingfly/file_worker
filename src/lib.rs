@@ -390,44 +390,40 @@ pub async fn main(req: Request, env: Env, _ctx: worker::Context) -> Result<Respo
 
             // Range support for video/audio seeking.
             // On any failure we silently fall through to the full-file serve below.
-            if !is_download {
-                if let Some(range_str) = req.headers().get("Range").ok().flatten() {
-                    if let Some(r) = parse_range(&range_str) {
-                        let r2 = r.clone();
-                        if let Ok(Some(obj)) = bucket.get(&key).range(r).execute().await {
-                            if let Some(body) = obj.body() {
-                                let total = obj.size();
-                                let meta = obj.http_metadata();
-                                // Sanitise on read too, not just on write: objects
-                                // uploaded before the write-side allowlist existed
-                                // still carry whatever type the client sent.
-                                let ct = sanitize_content_type(meta.content_type.as_deref().unwrap_or_default());
-                                let (rs, re) = range_bounds(r2, total);
+            if !is_download
+                && let Some(range_str) = req.headers().get("Range").ok().flatten()
+                && let Some(r) = parse_range(&range_str)
+                && let Ok(Some(obj)) = bucket.get(&key).range(r.clone()).execute().await
+                && let Some(body) = obj.body()
+            {
+                let total = obj.size();
+                let meta = obj.http_metadata();
+                // Sanitise on read too, not just on write: objects
+                // uploaded before the write-side allowlist existed
+                // still carry whatever type the client sent.
+                let ct = sanitize_content_type(meta.content_type.as_deref().unwrap_or_default());
+                let (rs, re) = range_bounds(r, total);
 
-                                // `range_bounds` clamps the end to the last byte, so a
-                                // start past EOF (`bytes=5000-` on a 100-byte file)
-                                // yields rs > re. `re - rs + 1` would then wrap to a
-                                // nonsense Content-Length, so answer 416 instead.
-                                let len = match re.checked_sub(rs).and_then(|d| d.checked_add(1)) {
-                                    Some(len) => len,
-                                    None => return Response::error("Range Not Satisfiable", 416),
-                                };
+                // `range_bounds` clamps the end to the last byte, so a
+                // start past EOF (`bytes=5000-` on a 100-byte file)
+                // yields rs > re. `re - rs + 1` would then wrap to a
+                // nonsense Content-Length, so answer 416 instead.
+                let len = match re.checked_sub(rs).and_then(|d| d.checked_add(1)) {
+                    Some(len) => len,
+                    None => return Response::error("Range Not Satisfiable", 416),
+                };
 
-                                let mut headers = Headers::new();
-                                headers.set("Content-Type", &ct)?;
-                                headers.set("Accept-Ranges", "bytes")?;
-                                headers.set("Content-Range", &format!("bytes {}-{}/{}", rs, re, total))?;
-                                headers.set("Content-Length", &len.to_string())?;
-                                headers.set("X-Content-Type-Options", "nosniff")?;
-                                cors::extend_headers(&mut headers)?;
+                let mut headers = Headers::new();
+                headers.set("Content-Type", &ct)?;
+                headers.set("Accept-Ranges", "bytes")?;
+                headers.set("Content-Range", &format!("bytes {}-{}/{}", rs, re, total))?;
+                headers.set("Content-Length", &len.to_string())?;
+                headers.set("X-Content-Type-Options", "nosniff")?;
+                cors::extend_headers(&mut headers)?;
 
-                                return Ok(Response::from_body(body.response_body()?)?
-                                    .with_status(206)
-                                    .with_headers(headers));
-                            }
-                        }
-                    }
-                }
+                return Ok(Response::from_body(body.response_body()?)?
+                    .with_status(206)
+                    .with_headers(headers));
             }
 
             match bucket.get(&key).execute().await? {
@@ -1065,16 +1061,17 @@ pub async fn main(req: Request, env: Env, _ctx: worker::Context) -> Result<Respo
             // delete that newer file's object and row on the strength of a stale
             // decision. Re-validate against the state that exists *now*.
             let previous = db::get_by_path(&ctx, &path).await?;
-            if let Some(prev) = &previous {
-                if prev.key != key && !overwrite {
-                    return Ok(Response::from_json(&serde_json::json!({
-                        "error": "duplicate",
-                        "path": path,
-                        "message": "Another file took this name while the upload was paused.",
-                    }))?
-                    .with_status(409)
-                    .with_headers(cors::headers()?));
-                }
+            if let Some(prev) = &previous
+                && prev.key != key
+                && !overwrite
+            {
+                return Ok(Response::from_json(&serde_json::json!({
+                    "error": "duplicate",
+                    "path": path,
+                    "message": "Another file took this name while the upload was paused.",
+                }))?
+                .with_status(409)
+                .with_headers(cors::headers()?));
             }
 
             let uploaded_parts: Vec<UploadedPart> = parts_json

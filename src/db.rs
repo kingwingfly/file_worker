@@ -493,7 +493,7 @@ pub async fn list_attachments(
 ) -> Result<Vec<AttachmentRecord>> {
     let db = ctx.d1("DB")?;
     let result = db
-        .prepare(&format!(
+        .prepare(format!(
             "SELECT {ATTACHMENT_COLUMNS} FROM file_attachments WHERE file_path = ? ORDER BY uploaded_at DESC"
         ))
         .bind(&[JsValue::from(&D1Type::Text(file_path))])?
@@ -720,7 +720,7 @@ pub async fn get_clip_set(
     id: &str,
 ) -> Result<Option<ClipSetRecord>> {
     let db = ctx.d1("DB")?;
-    db.prepare(&format!(
+    db.prepare(format!(
         "SELECT {CLIP_SET_COLUMNS} FROM clip_sets s WHERE s.id = ?"
     ))
     .bind(&[JsValue::from(&D1Type::Text(id))])?
@@ -844,7 +844,7 @@ pub async fn get_clip(
     viewer: &str,
 ) -> Result<Option<ClipRecord>> {
     let db = ctx.d1("DB")?;
-    db.prepare(&format!("SELECT {CLIP_COLUMNS} {CLIP_FROM} WHERE c.id = ?"))
+    db.prepare(format!("SELECT {CLIP_COLUMNS} {CLIP_FROM} WHERE c.id = ?"))
         .bind(&[
             JsValue::from(&D1Type::Text(viewer)),
             JsValue::from(&D1Type::Text(id)),
@@ -1300,7 +1300,7 @@ pub async fn list_announcements(
         ""
     };
     let result = db
-        .prepare(&format!(
+        .prepare(format!(
             "SELECT {ANNOUNCEMENT_COLUMNS} FROM announcements {where_clause}\
              {ANNOUNCEMENT_ORDER} LIMIT ? OFFSET ?"
         ))
@@ -1333,7 +1333,7 @@ pub async fn list_announcement_media_page(
         ""
     };
     let result = db
-        .prepare(&format!(
+        .prepare(format!(
             "SELECT {ANNOUNCEMENT_MEDIA_COLUMNS} FROM announcement_media \
              WHERE announcement_id IN (SELECT id FROM announcements {where_clause}\
              {ANNOUNCEMENT_ORDER} LIMIT ? OFFSET ?) ORDER BY uploaded_at ASC"
@@ -1352,7 +1352,7 @@ pub async fn get_announcement(
     id: i32,
 ) -> Result<Option<AnnouncementRecord>> {
     let db = ctx.d1("DB")?;
-    db.prepare(&format!(
+    db.prepare(format!(
         "SELECT {ANNOUNCEMENT_COLUMNS} FROM announcements WHERE id = ?"
     ))
     .bind(&[JsValue::from(&D1Type::Integer(id))])?
@@ -1488,7 +1488,7 @@ pub async fn list_announcement_media(
 ) -> Result<Vec<AnnouncementMediaRecord>> {
     let db = ctx.d1("DB")?;
     let result = db
-        .prepare(&format!(
+        .prepare(format!(
             "SELECT {ANNOUNCEMENT_MEDIA_COLUMNS} FROM announcement_media \
              WHERE announcement_id = ? ORDER BY uploaded_at ASC"
         ))

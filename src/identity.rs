@@ -39,8 +39,8 @@ fn hmac_sha256(key: &[u8], data: &[u8]) -> Vec<u8> {
         k_opad[i] ^= b;
     }
 
-    let inner = Sha256::digest(&[&k_ipad[..], data].concat());
-    Sha256::digest(&[&k_opad[..], &inner[..]].concat()).to_vec()
+    let inner = Sha256::digest([&k_ipad[..], data].concat());
+    Sha256::digest([&k_opad[..], &inner[..]].concat()).to_vec()
 }
 
 /// Sign an identity payload into a cookie-ready token.
@@ -59,7 +59,7 @@ pub fn sign_identity(id: &str, nickname: &str, secret: &[u8]) -> Option<String> 
     let payload_str = serde_json::to_string(&payload).ok()?;
     let encoded = B64.encode(payload_str.as_bytes());
 
-    let sig = B64.encode(&hmac_sha256(secret, encoded.as_bytes()));
+    let sig = B64.encode(hmac_sha256(secret, encoded.as_bytes()));
 
     Some(format!("{}.{}", encoded, sig))
 }
@@ -76,7 +76,7 @@ pub fn verify_identity(token: &str, secret: &[u8]) -> Option<IdentityPayload> {
 
     // Constant-time compare: `==` on &[u8] short-circuits on the first differing
     // byte, which leaks how much of a forged signature was correct.
-    let expected_sig = B64.encode(&hmac_sha256(secret, encoded.as_bytes()));
+    let expected_sig = B64.encode(hmac_sha256(secret, encoded.as_bytes()));
     if !ct_eq(expected_sig.as_bytes(), sig.as_bytes()) {
         return None;
     }
@@ -106,8 +106,8 @@ pub fn extract_identity_cookie(cookie_header: &str) -> Option<&str> {
     let prefix = "identity=";
     for part in cookie_header.split(';') {
         let trimmed = part.trim();
-        if trimmed.starts_with(prefix) {
-            return Some(trimmed[prefix.len()..].trim());
+        if let Some(value) = trimmed.strip_prefix(prefix) {
+            return Some(value.trim());
         }
     }
     None
