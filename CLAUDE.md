@@ -6,13 +6,13 @@ Rust Cloudflare Worker (`worker-rs` 0.8) serving a media gallery from R2 + D1.
 ## Build / check
 
 ```bash
-cargo check --target wasm32-unknown-unknown   # fast loop; always run before claiming done
-npx wrangler deploy                            # runs worker-build --release
-npx wrangler tail                              # the only way to see runtime errors
+cargo check --target wasm32-unknown-unknown       # fast loop; always run before claiming done
+npx cf deploy                                     # runs worker-build --release via cf-wrangler delegate
+npx cf observability tail --worker <worker-name>  # the only way to see runtime errors
 ```
 
 There are no tests. `cargo check` passing says nothing about runtime behaviour —
-most bugs in this project are JS-interop bugs that only appear in `wrangler tail`.
+most bugs in this project are JS-interop bugs that only appear in `cf observability tail`.
 
 ## Hard-won constraints — do not re-break these
 
@@ -307,21 +307,22 @@ Deleting a set deletes its clips. The set is what was published, so it is what
 gets withdrawn; leaving members behind as loose public clips would mean the
 author's "delete" did not remove what they pointed at.
 
-### `IDENTITY_SECRET` is a Worker secret, declared in `[secrets]`
+### `IDENTITY_SECRET` is a Worker secret, declared via `bindings.secret()`
 
-It is set with `wrangler secret put IDENTITY_SECRET` and read synchronously with
+It is set with `cf workers secrets update IDENTITY_SECRET --worker <worker-name> --type secret_text --text <value>`
+and read synchronously with
 `ctx.secret("IDENTITY_SECRET")`, which is why `identity_secret()` and
 `current_identity()` are plain functions. It replaced a Secrets Store binding
-(`[[secrets_store_secrets]]`, read with an async `secret_store(...).get()`): that
+(`bindings.secretsStoreSecret(...)`, read with an async `secret_store(...).get()`): that
 store is account-wide, and this key belongs to one Worker. The two mechanisms
 are not interchangeable — `ctx.secret()` does not see a store binding, and a
-leftover `[[secrets_store_secrets]]` block with the same binding name collides
+leftover Secrets Store binding with the same name collides
 with the secret at deploy.
 
-`wrangler.toml` lists it under `[secrets] required`. That keeps the one property
+`cloudflare.config.ts` declares it as `IDENTITY_SECRET: bindings.secret()`. That keeps the one property
 the store binding was chosen for — a fresh clone can see the dependency exists —
-and adds a better one: `wrangler deploy` refuses to ship a Worker missing it,
-instead of letting every clip route 500 at runtime. `[vars]` stays wrong for
+and adds a better one: `cf deploy` refuses to ship a Worker missing it,
+instead of letting every clip route 500 at runtime. `bindings.text(...)` stays wrong for
 it: an HMAC signing key in git lets anyone who can read the repo forge an
 identity cookie — impersonate a clip author, delete their clips, and stuff like
 counts.

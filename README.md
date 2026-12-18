@@ -21,7 +21,7 @@ Worker (Rust/worker-rs)
 ### 1. Prerequisites
 
 - [Rust](https://rustup.rs/) + `rustup target add wasm32-unknown-unknown`
-- [Node.js](https://nodejs.org/)
+- [Node.js](https://nodejs.org/) (v22.23+, v24.22+, or v26.12+)
 - [Cloudflare Account](https://dash.cloudflare.com/)
 
 ### 2. Install
@@ -34,12 +34,12 @@ cargo install worker-build
 
 ### 3. Configure
 
-Edit `wrangler.toml` with your resource IDs:
-- `[[r2_buckets]]` — your R2 bucket name
-- `[[d1_databases]]` — your D1 database name + id
-- `[[kv_namespaces]]` — your KV namespace id (for JWKS cache)
-- `[vars].CF_ACCESS_TEAM_DOMAIN` — your Cloudflare Access team domain
-- `[vars].CF_ACCESS_AUD` — your Cloudflare Access application audience tag
+Copy `cloudflare.config.example.ts` to `cloudflare.config.ts` (gitignored) and fill in your resource IDs:
+- `env.FILE_BUCKET` (`bindings.r2`) — your R2 bucket name
+- `env.DB` (`bindings.d1`) — your D1 database name + id
+- `env.JWKS_CACHE` (`bindings.kv`) — your KV namespace id (for JWKS cache)
+- `env.CF_ACCESS_TEAM_DOMAIN` — your Cloudflare Access team domain
+- `env.CF_ACCESS_AUD` — your Cloudflare Access application audience tag
 
 There is no R2 S3 API token. If you set one up for an earlier version of this
 worker, revoke it: nothing reads it any more, and it granted far more than the
@@ -51,15 +51,12 @@ Clip ownership and like de-duplication ride on an HMAC-signed `identity` cookie,
 so the worker needs a signing key. It is a Worker secret:
 
 ```bash
-openssl rand -base64 32 | npx wrangler secret put IDENTITY_SECRET
+npx cf workers secrets update IDENTITY_SECRET --worker <worker-name> --type secret_text --text "$(openssl rand -base64 32)"
 ```
 
-If the Worker has not been deployed yet, wrangler offers to create it so the
-secret has somewhere to live; say yes.
-
-`wrangler.toml` lists it under `[secrets] required = ["IDENTITY_SECRET"]`, so the
-dependency is visible next to R2/D1/KV and `wrangler deploy` refuses to ship
-without it. The value itself never enters the repo. The name must stay
+`cloudflare.config.ts` declares it as `IDENTITY_SECRET: bindings.secret()`, so the
+dependency is visible next to R2/D1/KV and `cf deploy` refuses to ship
+without it (or pass `--secrets-file <path>` on initial deploy). The value itself never enters the repo. The name must stay
 `IDENTITY_SECRET` — it is what the worker looks up — and a Worker running
 without it returns 500 from `/api/identity` and every clip, like and report
 route.
@@ -68,24 +65,26 @@ Rotating the key invalidates every existing cookie: clips stay in D1 but their
 authors can no longer prove ownership, so they cannot delete their own clips and
 their likes can be cast a second time. Rotate deliberately, not routinely.
 
-For `wrangler dev`, put `IDENTITY_SECRET=…` in a `.dev.vars` file (gitignored).
+For `cf dev`, put `IDENTITY_SECRET=…` in a `.dev.vars` file (gitignored).
 
 ### 5. Apply D1 migrations
 
 ```bash
-npx wrangler d1 migrations apply zcll --remote
+npx cf d1 migrations apply <database-id>
 ```
+
+Pass the D1 database UUID (add `--local` to target local `.cloudflare/state` instead of remote).
 
 ### 6. Deploy
 
 ```bash
-npx wrangler deploy
+npx cf deploy
 ```
 
-`workers_dev = false` and `preview_urls = false` are set in `wrangler.toml` so
+`workersDev: false` and `previewUrls: false` are set in `cloudflare.config.ts` so
 the Worker is never exposed on `*.workers.dev` or versioned preview URLs; attach
-a Custom Domain or route in the Cloudflare dashboard (or via `routes` in
-`wrangler.toml`) to serve traffic.
+a Custom Domain or route in the Cloudflare dashboard (or via `domains` /
+`triggers` in `cloudflare.config.ts`) to serve traffic.
 
 ## 📡 API
 
@@ -408,7 +407,8 @@ year-long `immutable` cache correct.
 ```
 file_worker/
 ├── Cargo.toml
-├── wrangler.toml
+├── cloudflare.config.example.ts # Worker config template (copy to cloudflare.config.ts)
+├── wrangler.config.ts           # Bundler/dev delegate config for `cf` (worker-build + static assets)
 ├── SKILL.md             # Agent Skill: writing clip descriptions, served at /api/skill
 ├── migrations/          # D1 migrations
 ├── src/
@@ -416,7 +416,7 @@ file_worker/
 │   ├── auth.rs          # Cloudflare Access JWT verification
 │   ├── cors.rs          # CORS headers
 │   └── db.rs            # D1 operations
-├── static/            # no build step — plain HTML/CSS/JS, served by [assets]
+├── static/            # no build step — plain HTML/CSS/JS, served as Workers static assets
 │   ├── index.html       # Public gallery + clip rank
 │   ├── app.js           #   its logic
 │   ├── clip.html        # Clipping page
