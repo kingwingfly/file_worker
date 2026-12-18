@@ -1,5 +1,5 @@
 use base64::Engine;
-use rsa::{BoxedUint, RsaPublicKey, pkcs1v15::Pkcs1v15Sign};
+use rsa::{BoxedUint, PublicKey, pkcs1v15::Pkcs1v15Sign};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use worker::*;
@@ -141,7 +141,7 @@ async fn verify(
 
     let n = BoxedUint::from_be_slice_vartime(&b64url(&n_bytes).ok_or_else(|| err("bad JWK n"))?);
     let e = BoxedUint::from_be_slice_vartime(&b64url(&e_bytes).ok_or_else(|| err("bad JWK e"))?);
-    let key = RsaPublicKey::new(n, e).map_err(|e| err_msg("bad RSA key", e))?;
+    let key = PublicKey::new(n, e).map_err(|e| err_msg("bad RSA key", e))?;
 
     // Verify signature
     let signing_input = format!("{h}.{p}");

@@ -9,6 +9,6 @@
     "build": "worker-build --release"
   },
   "devDependencies": {
-    "wrangler": "^4.152.0"
+    "wrangler": "^4.176.0"
   }
 }
