@@ -36,11 +36,11 @@ mod cors;
 mod db;
 mod identity;
 
-/// Fetch the identity signing key, a Worker secret (`wrangler secret put`).
+/// Fetch the identity signing key, a Worker secret (`cf workers secrets update`).
 ///
-/// `wrangler.toml` lists it under `[secrets] required`, so a fresh clone can
-/// see the dependency exists and `wrangler deploy` refuses to ship a Worker
-/// that lacks it, while the value itself never enters git.
+/// `cloudflare.config.ts` declares it via `bindings.secret()`, so a fresh clone
+/// can see the dependency exists and `cf deploy` refuses to ship a Worker that
+/// lacks it, while the value itself never enters git.
 ///
 /// A secret that is missing or empty is a deploy mistake, not a client error,
 /// so it stays an `Err` (500) carrying the fix: every clip route fails
@@ -54,7 +54,7 @@ fn identity_secret(ctx: &worker::RouteContext<()>) -> Result<String> {
 
     if value.is_empty() {
         return Err(worker::Error::RustError(
-            "IDENTITY_SECRET is not set — run `npx wrangler secret put IDENTITY_SECRET`".into(),
+            "IDENTITY_SECRET is not set — run `npx cf workers secrets update IDENTITY_SECRET --worker <worker-name> --type secret_text --text <value>`".into(),
         ));
     }
     Ok(value)
