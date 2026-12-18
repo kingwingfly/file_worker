@@ -82,6 +82,11 @@ npx wrangler d1 migrations apply zcll --remote
 npx wrangler deploy
 ```
 
+`workers_dev = false` and `preview_urls = false` are set in `wrangler.toml` so
+the Worker is never exposed on `*.workers.dev` or versioned preview URLs; attach
+a Custom Domain or route in the Cloudflare dashboard (or via `routes` in
+`wrangler.toml`) to serve traffic.
+
 ## 📡 API
 
 ### Public

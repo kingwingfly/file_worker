@@ -2,6 +2,13 @@ name = "file-worker"
 main = "build/worker/shim.mjs"
 compatibility_date = "2026-08-01"
 
+# Disable *.workers.dev and versioned preview URLs. With no `routes` declared
+# here, omitting `workers_dev` defaults to true and `wrangler deploy` would
+# re-enable the .workers.dev subdomain on every deploy — bypassing Cloudflare
+# Access policies scoped to the custom domain.
+workers_dev = false
+preview_urls = false
+
 [build]
 command = "worker-build --release"
 
